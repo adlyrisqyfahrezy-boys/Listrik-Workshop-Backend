@@ -10,7 +10,7 @@ class PerangkatController extends Controller
 {
     public function index(): JsonResponse
     {
-        $perangkat = Perangkat::with('ruang')->get();
+        $perangkat = Perangkat::with(['ruang', 'latestRecordKwh'])->get();
 
         return response()->json($perangkat);
     }
@@ -23,6 +23,8 @@ class PerangkatController extends Controller
             'jumlah' => 'required|integer|min:0',
             'uom' => 'required|string|max:50',
             'daya' => 'required|numeric|min:0',
+            'daya_min' => 'nullable|numeric|min:0',
+            'daya_max' => 'nullable|numeric|min:0',
         ]);
 
         $perangkat = Perangkat::create($validated);
@@ -32,7 +34,7 @@ class PerangkatController extends Controller
 
     public function show(Perangkat $perangkat): JsonResponse
     {
-        $perangkat->load('ruang');
+        $perangkat->load(['ruang', 'latestRecordKwh']);
 
         return response()->json($perangkat);
     }
@@ -45,6 +47,8 @@ class PerangkatController extends Controller
             'jumlah' => 'sometimes|required|integer|min:0',
             'uom' => 'sometimes|required|string|max:50',
             'daya' => 'sometimes|required|numeric|min:0',
+            'daya_min' => 'nullable|numeric|min:0',
+            'daya_max' => 'nullable|numeric|min:0',
         ]);
 
         $perangkat->update($validated);

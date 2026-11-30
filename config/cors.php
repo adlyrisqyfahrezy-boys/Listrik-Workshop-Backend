@@ -15,11 +15,11 @@ return [
     |
     */
 
-    'paths' => ['api/*', 'sanctum/csrf-cookie', 'lokasi', 'lokasi/*', 'ruang', 'ruang/*', 'perangkat', 'perangkat/*', 'meteran', 'meteran/*'],
+    'paths' => ['api/*', 'sanctum/csrf-cookie', 'public/*', 'lokasi', 'lokasi/*', 'ruang', 'ruang/*', 'perangkat', 'perangkat/*', 'meteran', 'meteran/*', 'record-kwh', 'record-kwh/*'],
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => ['http://172.13.55.77:5173'],
+    'allowed_origins' => ['http://192.168.1.248:5173'],
 
     'allowed_origins_patterns' => [],
 

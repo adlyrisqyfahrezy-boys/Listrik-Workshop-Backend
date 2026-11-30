@@ -1,0 +1,1487 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KWh Monitor</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: { extend: {
+        fontFamily: {
+          sans: ['Barlow', 'system-ui', 'sans-serif'],
+          meter: ['"Barlow Semi Condensed"', 'Barlow', 'sans-serif']
+        },
+        colors: {
+          zinc: { 50:'#f2f5f9', 100:'#e7ecf3', 200:'#d8e0ea', 300:'#bcc8d8', 400:'#8493aa', 500:'#5d6c85', 600:'#45536b', 700:'#33415a', 800:'#223252', 900:'#14213d' },
+          volt: '#ffb81c'
+        }
+      } }
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #ffb81c; outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  </style>
+
+  <!-- MQTT.js Browser CDN (WebSocket) -->
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.3/dist/mqtt.min.js"></script>
+</head>
+<body class="bg-zinc-50 text-zinc-900 min-h-screen antialiased">
+
+  <!-- NAVBAR -->
+  <header class="bg-white border-b border-zinc-200 sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3 min-w-0">
+        <span class="w-9 h-9 shrink-0 rounded-lg bg-zinc-900 text-volt flex items-center justify-center" aria-hidden="true">
+          <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+        </span>
+        <span class="hidden sm:inline font-meter font-bold text-xl text-zinc-900 whitespace-nowrap">KWh Monitor</span>
+        <span id="deviceStatusText" class="hidden sm:inline-block text-xs text-zinc-400">Alat: --</span>
+      </div>
+
+      <nav class="inline-flex items-center p-1 rounded-xl bg-zinc-100 border border-zinc-200/80" aria-label="Mode Halaman">
+        <button id="navHomeBtn" type="button" class="px-3 sm:px-5 py-1.5 whitespace-nowrap rounded-lg text-sm font-semibold bg-white text-zinc-900 shadow-sm cursor-pointer transition">
+          Beranda
+        </button>
+        <button id="navRecordBtn" type="button" class="px-3 sm:px-5 py-1.5 whitespace-nowrap rounded-lg text-sm font-semibold text-zinc-500 hover:text-zinc-900 cursor-pointer transition">
+          Record <span id="recordCountBadge" class="text-xs text-zinc-400 ml-0.5">(0)</span>
+        </button>
+      </nav>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="toggleRelayBtn" type="button" disabled class="hidden sm:inline-flex px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+          Relay: --
+        </button>
+        <button id="openConfigBtn" type="button" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 cursor-pointer">
+          <span id="mqttDot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+          <span id="mqttStatusText">MQTT</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN -->
+  <main class="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+
+    <div id="alertBanner" class="hidden mb-6 rounded-xl border px-4 py-3 text-sm flex items-center justify-between gap-3 cursor-pointer">
+      <p id="alertMessage"></p>
+      <button id="dismissAlertBtn" type="button" aria-label="Tutup" class="p-1 rounded-lg hover:bg-black/5 shrink-0 cursor-pointer">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <!-- SECTION 1: BERANDA -->
+    <section id="sectionHome" class="space-y-5">
+
+      <div id="completedCard" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl px-5 py-4 flex items-center justify-between gap-3 cursor-pointer">
+        <div>
+          <p class="text-xs font-medium text-emerald-800">Tersimpan ke Record</p>
+          <p class="text-sm font-semibold text-emerald-950 mt-0.5">
+            <span id="doneDeviceName">-</span> · <span id="doneWattRange">-</span>
+          </p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="goToRecordBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-900 text-white hover:bg-emerald-800 cursor-pointer">
+            <span>Lihat Record</span>
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button id="dismissCompletedBtn" type="button" aria-label="Tutup" class="p-1.5 rounded-lg text-emerald-800 hover:bg-emerald-100 cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+
+        <!-- KIRI -->
+        <div class="lg:col-span-5 flex flex-col gap-5">
+
+          <div id="idleCard" class="bg-white border border-zinc-200 rounded-2xl p-6 flex-1 flex flex-col justify-between gap-6">
+            <div>
+              <h2 class="font-meter text-4xl font-bold leading-tight text-zinc-900">Rekam daya 1 menit</h2>
+              <p class="text-sm text-zinc-500 mt-2">Hasil ukur tampil selama rekaman berjalan.</p>
+              <ol class="mt-6 space-y-3 text-sm font-medium text-zinc-700">
+                <li class="flex items-center gap-3"><span class="w-7 h-7 shrink-0 rounded-full bg-zinc-100 font-meter font-bold flex items-center justify-center">1</span>Tulis nama alat</li>
+                <li class="flex items-center gap-3"><span class="w-7 h-7 shrink-0 rounded-full bg-zinc-100 font-meter font-bold flex items-center justify-center">2</span>Colokkan alat ke outlet</li>
+                <li class="flex items-center gap-3"><span class="w-7 h-7 shrink-0 rounded-full bg-zinc-100 font-meter font-bold flex items-center justify-center">3</span>Tunggu 1 menit, hasil masuk ke Record</li>
+              </ol>
+            </div>
+
+            <div class="space-y-3">
+              <button id="openStartRecordModalBtn" type="button" class="w-full py-4 px-4 rounded-xl text-base font-bold bg-volt hover:bg-amber-400 text-zinc-900 cursor-pointer transition inline-flex items-center justify-center gap-2">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+                <span>Mulai Rekam Daya</span>
+              </button>
+
+              <div class="flex items-center justify-between pt-2 border-t border-zinc-100 text-xs text-zinc-500">
+                <span id="mobileDeviceStatus" class="sm:hidden">Alat: --</span>
+                <button id="resetEnergyBtn" type="button" disabled class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ml-auto">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                  <span>Reset kWh</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="waitingPlugCard" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-6 flex-1 flex flex-col justify-between gap-5">
+            <div>
+              <span class="inline-block px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-200/70 text-amber-900">Menunggu Daya</span>
+              <h2 class="text-xl font-semibold text-amber-950 mt-3">Colok daya ke outlet</h2>
+              <p class="text-sm text-amber-800 mt-1.5">
+                Alat: <strong id="waitDeviceName">-</strong>. Rekaman 1 menit mulai otomatis saat daya &ge; <span id="waitThreshold">2</span> W.
+              </p>
+            </div>
+
+            <div class="space-y-3">
+              <div id="alreadyPluggedAction" class="hidden rounded-xl bg-white/80 border border-amber-300 p-3 text-xs text-amber-950 space-y-2">
+                <p>Outlet sudah berbeban (<strong id="alreadyPluggedWatt">0 W</strong>). Cabut dulu agar mulai dari nol.</p>
+                <button id="forceStartBtn" type="button" class="w-full py-2 rounded-lg font-medium bg-amber-900 text-white hover:bg-amber-800 cursor-pointer">
+                  Rekam Langsung Sekarang
+                </button>
+              </div>
+
+              <button id="cancelWaitingBtn" type="button" class="w-full py-2.5 rounded-xl text-sm font-medium bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 cursor-pointer">
+                Batal
+              </button>
+            </div>
+          </div>
+
+          <div id="recordingCard" class="hidden bg-white border-2 border-zinc-900 rounded-2xl p-6 flex-1 flex flex-col justify-between gap-6">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                  <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  Sedang Merekam
+                </span>
+                <h2 id="recDeviceName" class="text-xl font-semibold text-zinc-900 mt-1">-</h2>
+              </div>
+              <span id="countdownText" class="text-5xl font-bold font-meter tabular-nums text-zinc-900">01:00</span>
+            </div>
+
+            <div class="space-y-3">
+              <div class="w-full h-2.5 rounded-full bg-zinc-100 overflow-hidden">
+                <div id="recordProgressBar" class="h-full w-0 bg-volt transition-all duration-200"></div>
+              </div>
+
+              <div class="rounded-xl bg-zinc-50 border border-zinc-200 p-4">
+                <div class="flex items-center justify-between text-xs text-zinc-500">
+                  <span>Range Watt Sementara</span>
+                  <span><span id="recSampleCount">0</span> sampel</span>
+                </div>
+                <p id="recRangePreview" class="font-meter text-4xl font-bold text-zinc-900 tabular-nums mt-1">-- W</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button id="finishEarlyBtn" type="button" class="hidden flex-1 py-2.5 rounded-xl text-sm font-medium bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer inline-flex items-center justify-center gap-1.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+                <span>Simpan</span>
+              </button>
+              <button id="cancelRecordBtn" type="button" class="flex-1 py-2.5 rounded-xl text-sm font-medium border border-zinc-200 text-red-600 hover:bg-red-50 cursor-pointer inline-flex items-center justify-center gap-1.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                <span>Batal</span>
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- KANAN -->
+        <div class="lg:col-span-7 flex flex-col gap-5">
+
+          <div class="bg-zinc-900 text-white rounded-3xl p-5 sm:p-7 flex-1 flex flex-col gap-4">
+            <div class="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p class="text-sm text-zinc-300">Daya sekarang</p>
+                <p class="font-meter font-bold tabular-nums leading-none mt-2"><span id="valPower" class="text-7xl sm:text-8xl text-volt">--</span> <span class="text-2xl text-zinc-300">W</span></p>
+              </div>
+              <div class="flex gap-5 text-sm text-zinc-300 tabular-nums">
+                <span>Min <strong id="chartMin" class="font-meter text-xl text-white">--</strong> W</span>
+                <span>Max <strong id="chartMax" class="font-meter text-xl text-white">--</strong> W</span>
+              </div>
+            </div>
+            <div class="relative flex-1 min-h-[10rem] w-full">
+              <svg id="powerChartSvg" viewBox="0 0 600 160" preserveAspectRatio="none" class="absolute inset-0 w-full h-full">
+                <line x1="0" y1="40" x2="600" y2="40" stroke="#ffffff" stroke-opacity="0.12" vector-effect="non-scaling-stroke" />
+                <line x1="0" y1="80" x2="600" y2="80" stroke="#ffffff" stroke-opacity="0.12" vector-effect="non-scaling-stroke" />
+                <line x1="0" y1="120" x2="600" y2="120" stroke="#ffffff" stroke-opacity="0.12" vector-effect="non-scaling-stroke" />
+                <polygon id="chartArea" fill="rgba(255, 184, 28, 0.14)" points="" />
+                <polyline id="chartLine" fill="none" stroke="#ffb81c" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="" />
+              </svg>
+              <div id="chartEmpty" class="absolute inset-0 flex items-center justify-center text-sm text-zinc-300">
+                <span class="bg-zinc-900 px-3 py-1">Grafik aktif saat rekaman dimulai</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-3 gap-px bg-zinc-200 border border-zinc-200 rounded-2xl overflow-hidden">
+            <div class="bg-white px-4 py-3.5">
+              <p class="text-sm text-zinc-500">Tegangan</p>
+              <p class="mt-1 font-meter text-3xl font-semibold tabular-nums text-zinc-900"><span id="valVoltage">--</span> <span class="text-base font-medium text-zinc-400">V</span></p>
+            </div>
+            <div class="bg-white px-4 py-3.5">
+              <p class="text-sm text-zinc-500">Arus</p>
+              <p class="mt-1 font-meter text-3xl font-semibold tabular-nums text-zinc-900"><span id="valCurrent">--</span> <span class="text-base font-medium text-zinc-400">A</span></p>
+            </div>
+            <div class="bg-white px-4 py-3.5">
+              <p class="text-sm text-zinc-500">Energi</p>
+              <p class="mt-1 font-meter text-3xl font-semibold tabular-nums text-zinc-900"><span id="valEnergy">--</span> <span class="text-base font-medium text-zinc-400">kWh</span></p>
+            </div>
+            <div class="bg-white px-4 py-3.5">
+              <p class="text-sm text-zinc-500">Frekuensi</p>
+              <p class="mt-1 font-meter text-3xl font-semibold tabular-nums text-zinc-900"><span id="valFrequency">--</span> <span class="text-base font-medium text-zinc-400">Hz</span></p>
+            </div>
+            <div class="col-span-2 sm:col-span-1 lg:col-span-2 bg-white px-4 py-3.5">
+              <p class="text-sm text-zinc-500">Power factor</p>
+              <p class="mt-1 font-meter text-3xl font-semibold tabular-nums text-zinc-900"><span id="valPf">--</span> <span class="text-base font-medium text-zinc-400"></span></p>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+    </section>
+
+    <!-- SECTION 2: RECORD -->
+    <section id="sectionRecord" class="hidden space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="font-meter text-3xl font-bold text-zinc-900">Daftar alat</h2>
+        <div class="flex items-center gap-2">
+          <input id="recordSearchInput" type="text" placeholder="Cari alat..." class="w-40 sm:w-56 px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400" />
+          <button id="exportCsvBtn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 disabled:opacity-40 cursor-pointer">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Perangkat Terdaftar (dari database Laravel) -->
+      <div class="bg-white border border-zinc-200 rounded-2xl p-5">
+        <div class="flex items-center justify-between gap-3 mb-3">
+          <h3 class="font-meter text-xl font-bold text-zinc-900">
+            Perangkat Terdaftar <span id="deviceDbCount" class="text-sm font-medium text-zinc-400">(0)</span>
+          </h3>
+          <button id="reloadDevicesBtn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 text-zinc-700 hover:bg-zinc-50 cursor-pointer">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            <span>Muat ulang</span>
+          </button>
+        </div>
+        <p class="text-xs text-zinc-500 mb-3">Klik salah satu perangkat untuk langsung merekam dayanya.</p>
+        <div id="deviceDbList" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <p class="text-sm text-zinc-400 col-span-full">Memuat perangkat...</p>
+        </div>
+      </div>
+
+      <div id="recordsList" class="bg-white border border-zinc-200 rounded-2xl divide-y divide-zinc-100">
+        <div class="p-10 text-center text-sm text-zinc-400">Belum ada data rekaman.</div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MODAL 1: MULAI REKAM DAYA -->
+  <div id="startRecordModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-zinc-900/40 backdrop-blur-[1px]">
+    <div class="w-full max-w-sm bg-white border border-zinc-200 rounded-2xl shadow-xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-zinc-100 flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-zinc-900">Rekam Daya Alat</h3>
+        <button id="closeStartModalBtn" type="button" aria-label="Tutup" class="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="startRecordForm" class="p-5 space-y-4">
+        <div>
+          <label for="deviceNameInput" class="block text-xs font-medium text-zinc-700 mb-1">Nama Alat</label>
+          <input id="deviceNameInput" type="text" required maxlength="60" placeholder="Contoh: Kipas Angin" class="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+        </div>
+
+        <div>
+          <label for="thresholdInput" class="block text-xs font-medium text-zinc-700 mb-1">Minimal Daya Terdeteksi (Watt)</label>
+          <input id="thresholdInput" type="number" step="0.5" min="0.5" value="2" class="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+          <p class="mt-1 text-[11px] text-zinc-500">Rekam 1 menit baru mulai setelah daya melewati angka ini.</p>
+        </div>
+
+        <button type="submit" class="w-full py-2.5 rounded-xl text-sm font-medium bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer">
+          Siapkan Rekaman
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: EDIT NAMA ALAT -->
+  <div id="editModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-zinc-900/40 backdrop-blur-[1px]">
+    <div class="w-full max-w-sm bg-white border border-zinc-200 rounded-2xl shadow-xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-zinc-100 flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-zinc-900">Edit Nama Alat</h3>
+        <button id="closeEditModalBtn" type="button" aria-label="Tutup" class="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <form id="editRecordForm" class="p-5 space-y-4">
+        <input id="editRecordId" type="hidden" />
+        <div>
+          <label for="editDeviceNameInput" class="block text-xs font-medium text-zinc-700 mb-1">Nama Alat</label>
+          <input id="editDeviceNameInput" type="text" required maxlength="60" class="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+        </div>
+        <button type="submit" class="w-full py-2.5 rounded-xl text-sm font-medium bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer">
+          Simpan Perubahan
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 3: DETAIL RECORD -->
+  <div id="detailModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-zinc-900/40 backdrop-blur-[1px]">
+    <div class="w-full max-w-lg bg-white border border-zinc-200 rounded-2xl shadow-xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-zinc-200 flex items-center justify-between">
+        <div>
+          <h3 id="detailTitle" class="text-base font-semibold text-zinc-900">-</h3>
+          <p id="detailDate" class="text-xs text-zinc-400 mt-0.5">-</p>
+        </div>
+        <button id="closeDetailModalBtn" type="button" aria-label="Tutup" class="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="p-5">
+        <div class="border border-zinc-200 rounded-xl overflow-hidden divide-y divide-zinc-200">
+          <div class="grid grid-cols-2 divide-x divide-zinc-200 bg-zinc-900">
+            <div class="p-3.5">
+              <p class="text-[11px] font-medium text-zinc-300">Range Daya (Min – Max)</p>
+              <p id="detailWattRange" class="font-meter text-xl sm:text-2xl whitespace-nowrap font-bold text-volt tabular-nums mt-1">-</p>
+            </div>
+            <div class="p-3.5">
+              <p class="text-[11px] font-medium text-zinc-300">Rata-rata Daya</p>
+              <p id="detailWattAvg" class="font-meter text-xl sm:text-2xl whitespace-nowrap font-bold text-volt tabular-nums mt-1">-</p>
+            </div>
+          </div>
+
+          <div class="p-4 bg-white">
+            <div class="flex items-center justify-between text-[11px] text-zinc-500 mb-2">
+              <span class="font-medium">Grafik Daya (Watt)</span>
+              <span id="detailDuration" class="tabular-nums">-</span>
+            </div>
+            <div class="relative h-32 w-full bg-zinc-50 rounded-lg border border-zinc-200/70 p-2">
+              <svg viewBox="0 0 600 120" preserveAspectRatio="none" class="w-full h-full overflow-visible">
+                <line x1="0" y1="30" x2="600" y2="30" stroke="#e4e4e7" stroke-dasharray="4 4" />
+                <line x1="0" y1="60" x2="600" y2="60" stroke="#e4e4e7" stroke-dasharray="4 4" />
+                <line x1="0" y1="90" x2="600" y2="90" stroke="#e4e4e7" stroke-dasharray="4 4" />
+                <polygon id="detailChartArea" fill="rgba(255, 184, 28, 0.18)" points="" />
+                <polyline id="detailChartLine" fill="none" stroke="#d98e00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="" />
+              </svg>
+              <div id="detailChartEmpty" class="hidden absolute inset-0 flex items-center justify-center text-xs text-zinc-400">
+                Grafik belum tersedia untuk record ini
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 divide-x divide-zinc-200 text-xs">
+            <div class="p-3.5">
+              <p class="text-zinc-500">Arus (Min – Max)</p>
+              <p id="detailCurrent" class="font-medium text-zinc-900 tabular-nums mt-1">-</p>
+            </div>
+            <div class="p-3.5">
+              <p class="text-zinc-500">Tegangan</p>
+              <p id="detailVoltage" class="font-medium text-zinc-900 tabular-nums mt-1">-</p>
+            </div>
+            <div class="p-3.5">
+              <p class="text-zinc-500">Power Factor</p>
+              <p id="detailPf" class="font-medium text-zinc-900 tabular-nums mt-1">-</p>
+            </div>
+          </div>
+
+          <div class="px-3.5 py-3 bg-zinc-50/70 flex items-center justify-between text-xs">
+            <span class="text-zinc-500">
+              Est. Biaya (Rp <input id="tariffInput" type="number" step="1" min="0" value="1445" class="w-14 bg-transparent border-b border-zinc-300 text-center text-zinc-900 focus:outline-none focus:border-zinc-900" />/kWh)
+            </span>
+            <span id="detailCost" class="font-semibold text-zinc-900 tabular-nums">-</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: KONFIGURASI AUTH MQTT -->
+  <div id="mqttModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-zinc-900/40 backdrop-blur-[1px]">
+    <div class="w-full max-w-md bg-white border border-zinc-200 rounded-2xl shadow-xl overflow-hidden">
+      <div class="px-5 py-4 border-b border-zinc-100 flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-zinc-900">Konfigurasi Auth MQTT</h3>
+        <button id="closeModalBtn" type="button" class="text-zinc-400 hover:text-zinc-700 text-sm cursor-pointer">Tutup</button>
+      </div>
+
+      <form id="mqttConfigForm" class="p-5 space-y-3.5">
+        <div id="mixedContentWarning" class="hidden rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+          Halaman dibuka lewat HTTPS. Gunakan <strong>wss://</strong> atau buka file lewat <strong>http://</strong> / lokal.
+        </div>
+
+        <div class="grid grid-cols-3 gap-2.5">
+          <div>
+            <label for="cfgProtocol" class="block text-xs font-medium text-zinc-700 mb-1">Protokol</label>
+            <select id="cfgProtocol" class="w-full px-2.5 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 bg-white focus:outline-none focus:border-zinc-900">
+              <option value="ws">ws://</option>
+              <option value="wss">wss://</option>
+            </select>
+          </div>
+          <div class="col-span-2">
+            <label for="cfgHost" class="block text-xs font-medium text-zinc-700 mb-1">Hostname</label>
+            <input id="cfgHost" type="text" required value="103.197.188.199" class="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2.5">
+          <div>
+            <label for="cfgPort" class="block text-xs font-medium text-zinc-700 mb-1">Port WS</label>
+            <input id="cfgPort" type="number" required value="9001" class="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+          </div>
+          <div>
+            <label for="cfgPath" class="block text-xs font-medium text-zinc-700 mb-1">Path</label>
+            <input id="cfgPath" type="text" value="" placeholder="/mqtt" class="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+          </div>
+          <div>
+            <label for="cfgTopic" class="block text-xs font-medium text-zinc-700 mb-1">Topic</label>
+            <input id="cfgTopic" type="text" required value="kwh" class="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+          </div>
+        </div>
+
+        <div>
+          <label for="cfgUser" class="block text-xs font-medium text-zinc-700 mb-1">Username</label>
+          <input id="cfgUser" type="text" autocomplete="username" placeholder="Masukkan username" class="w-full px-3 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+        </div>
+
+        <div>
+          <label for="cfgPass" class="block text-xs font-medium text-zinc-700 mb-1">Password</label>
+          <div class="relative">
+            <input id="cfgPass" type="password" autocomplete="current-password" placeholder="Masukkan password" class="w-full pl-3 pr-14 py-2 rounded-xl border border-zinc-200 text-sm text-zinc-900 focus:outline-none focus:border-zinc-900" />
+            <button id="togglePassBtn" type="button" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-500 hover:text-zinc-900 cursor-pointer">
+              Lihat
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-1">
+          <label class="inline-flex items-center gap-2 text-xs text-zinc-700 cursor-pointer select-none">
+            <input id="rememberCred" type="checkbox" class="w-4 h-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" />
+            <span>Remember credential</span>
+          </label>
+          <button id="forgetCredBtn" type="button" class="hidden text-xs text-red-600 hover:underline cursor-pointer">
+            Hapus tersimpan
+          </button>
+        </div>
+
+        <div class="pt-2 flex items-center gap-2">
+          <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl text-sm font-medium bg-zinc-900 hover:bg-zinc-800 text-white cursor-pointer">
+            Connect
+          </button>
+          <button id="disconnectBtn" type="button" class="hidden py-2.5 px-4 rounded-xl text-sm font-medium border border-zinc-200 text-zinc-700 hover:bg-zinc-50 cursor-pointer">
+            Disconnect
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- JAVASCRIPT -->
+  <script>
+    (() => {
+      const STORAGE_KEY_AUTH = 'kwh_mqtt_auth_v1';
+      const STORAGE_KEY_TARIFF = 'kwh_tariff_rp_v1';
+      const STORAGE_KEY_RECORDS = 'kwh_appliance_records_v1';
+      const RECORD_DURATION_MS = 60 * 1000;
+      const MAX_CHART_POINTS = 35;
+      const DEVICES_API_URL = '/public/perangkat';
+      const RECORDS_API_URL = '/public/record-kwh';
+
+      let client = null;
+      let currentConfig = {
+        protocol: window.location.protocol === 'https:' ? 'wss' : 'ws',
+        host: '103.197.188.199',
+        port: '9001',
+        path: '',
+        topic: 'kwh',
+        username: '',
+        password: ''
+      };
+
+      let latestData = null;
+      let sessionState = 'IDLE'; // 'IDLE' | 'WAITING_PLUG' | 'RECORDING'
+      let requireUnplugFirst = false;
+      let sessionDeviceName = '';
+      let sessionThreshold = 2.0;
+      let sessionStartTime = 0;
+      let sessionSamples = [];
+      let sessionPowerHistory = [];
+      let sessionWasPlugged = false;
+      let sessionTimerId = null;
+      let alertTimeoutId = null;
+      let completedTimeoutId = null;
+      let applianceRecords = [];
+      let activeDetailId = null;
+      let devicesDb = [];
+
+      const el = (id) => document.getElementById(id);
+
+      // ---------- HELPERS ----------
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function numOrDash(val, decimals) {
+        return typeof val === 'number' && !Number.isNaN(val) ? val.toFixed(decimals) : '--';
+      }
+
+      function formatCountdown(ms) {
+        const totalSec = Math.max(0, Math.ceil(ms / 1000));
+        const m = Math.floor(totalSec / 60);
+        const s = totalSec % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+
+      function toggleModal(modalEl, open) {
+        modalEl.classList.toggle('hidden', !open);
+        modalEl.classList.toggle('flex', open);
+      }
+
+      // ---------- NAVIGATION ----------
+      function switchTab(tab) {
+        const isHome = tab === 'home';
+        el('sectionHome').classList.toggle('hidden', !isHome);
+        el('sectionRecord').classList.toggle('hidden', isHome);
+
+        el('navHomeBtn').className = isHome
+          ? 'px-3 sm:px-5 py-1.5 whitespace-nowrap rounded-lg text-sm font-semibold bg-white text-zinc-900 shadow-sm cursor-pointer transition'
+          : 'px-3 sm:px-5 py-1.5 whitespace-nowrap rounded-lg text-sm font-semibold text-zinc-500 hover:text-zinc-900 cursor-pointer transition';
+
+        el('navRecordBtn').className = !isHome
+          ? 'px-3 sm:px-5 py-1.5 whitespace-nowrap rounded-lg text-sm font-semibold bg-white text-zinc-900 shadow-sm cursor-pointer transition'
+          : 'px-3 sm:px-5 py-1.5 whitespace-nowrap rounded-lg text-sm font-semibold text-zinc-500 hover:text-zinc-900 cursor-pointer transition';
+      }
+
+      el('navHomeBtn').addEventListener('click', () => switchTab('home'));
+      el('navRecordBtn').addEventListener('click', () => switchTab('record'));
+      el('goToRecordBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideCompletedCard();
+        switchTab('record');
+      });
+
+      // ---------- ALERTS ----------
+      function showAlert(message, type = 'error') {
+        if (alertTimeoutId) clearTimeout(alertTimeoutId);
+        const banner = el('alertBanner');
+        el('alertMessage').textContent = message;
+        banner.className = 'mb-6 rounded-xl border px-4 py-3 text-sm flex items-center justify-between gap-3 cursor-pointer';
+        if (type === 'error') {
+          banner.classList.add('bg-red-50', 'border-red-200', 'text-red-900');
+        } else {
+          banner.classList.add('bg-amber-50', 'border-amber-200', 'text-amber-900');
+        }
+        banner.classList.remove('hidden');
+        alertTimeoutId = setTimeout(hideAlert, 5000);
+      }
+
+      function hideAlert() {
+        if (alertTimeoutId) {
+          clearTimeout(alertTimeoutId);
+          alertTimeoutId = null;
+        }
+        el('alertBanner').classList.add('hidden');
+      }
+
+      function showCompletedCard(deviceName, wattRangeText) {
+        if (completedTimeoutId) clearTimeout(completedTimeoutId);
+        el('doneDeviceName').textContent = deviceName;
+        el('doneWattRange').textContent = wattRangeText;
+        el('completedCard').classList.remove('hidden');
+        completedTimeoutId = setTimeout(hideCompletedCard, 5000);
+      }
+
+      function hideCompletedCard() {
+        if (completedTimeoutId) {
+          clearTimeout(completedTimeoutId);
+          completedTimeoutId = null;
+        }
+        el('completedCard').classList.add('hidden');
+      }
+
+      el('alertBanner').addEventListener('click', hideAlert);
+      el('dismissAlertBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideAlert();
+      });
+      el('completedCard').addEventListener('click', hideCompletedCard);
+      el('dismissCompletedBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideCompletedCard();
+      });
+
+      function setMqttStatus(status, color) {
+        const dot = el('mqttDot');
+        el('mqttStatusText').textContent = status === 'Connected' ? 'Terhubung' : status;
+        dot.className = 'w-2 h-2 rounded-full';
+        if (color === 'green') dot.classList.add('bg-emerald-500');
+        else if (color === 'amber') dot.classList.add('bg-amber-500');
+        else dot.classList.add('bg-red-500');
+
+        const isConnected = status === 'Connected';
+        el('toggleRelayBtn').disabled = !isConnected;
+        el('resetEnergyBtn').disabled = !isConnected;
+        el('disconnectBtn').classList.toggle('hidden', !client);
+      }
+
+      // ---------- MQTT AUTH MODAL & STORAGE ----------
+      function updateMixedContentWarning() {
+        const isHttps = window.location.protocol === 'https:';
+        const isWs = el('cfgProtocol').value === 'ws';
+        el('mixedContentWarning').classList.toggle('hidden', !(isHttps && isWs));
+      }
+
+      el('openConfigBtn').addEventListener('click', () => {
+        updateMixedContentWarning();
+        toggleModal(el('mqttModal'), true);
+      });
+      el('closeModalBtn').addEventListener('click', () => toggleModal(el('mqttModal'), false));
+      el('cfgProtocol').addEventListener('change', updateMixedContentWarning);
+      el('mqttModal').addEventListener('click', (e) => {
+        if (e.target === el('mqttModal')) toggleModal(el('mqttModal'), false);
+      });
+
+      el('togglePassBtn').addEventListener('click', () => {
+        const inp = el('cfgPass');
+        const isPw = inp.type === 'password';
+        inp.type = isPw ? 'text' : 'password';
+        el('togglePassBtn').textContent = isPw ? 'Tutup' : 'Lihat';
+      });
+
+      function fillFormFromConfig(cfg, remembered) {
+        el('cfgProtocol').value = cfg.protocol || 'ws';
+        el('cfgHost').value = cfg.host || '103.197.188.199';
+        el('cfgPort').value = cfg.port || '9001';
+        el('cfgPath').value = cfg.path || '';
+        el('cfgTopic').value = cfg.topic || 'kwh';
+        el('cfgUser').value = cfg.username || 'nexarym';
+        el('cfgPass').value = cfg.password || '31750321';
+        el('rememberCred').checked = Boolean(remembered);
+        el('forgetCredBtn').classList.toggle('hidden', !remembered);
+      }
+
+      function loadSavedCredentials() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY_AUTH);
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      }
+
+      el('forgetCredBtn').addEventListener('click', () => {
+        localStorage.removeItem(STORAGE_KEY_AUTH);
+        el('rememberCred').checked = false;
+        el('cfgUser').value = '';
+        el('cfgPass').value = '';
+        el('forgetCredBtn').classList.add('hidden');
+      });
+
+      // ---------- PERANGKAT TERDAFTAR (DATABASE LARAVEL) ----------
+      const HIDDEN_DEVICE_KEYS = /^(id|created_at|updated_at|deleted_at)$|(_id|^id_)/i;
+
+      function deviceDisplayName(row) {
+        const keys = Object.keys(row);
+        const nameKey = keys.find((k) => /nama/i.test(k) && !HIDDEN_DEVICE_KEYS.test(k))
+          || keys.find((k) => !HIDDEN_DEVICE_KEYS.test(k) && typeof row[k] === 'string');
+        const val = nameKey ? row[nameKey] : null;
+        return val ? String(val) : `Perangkat #${row.id ?? '?'}`;
+      }
+
+      function deviceDetailLines(row) {
+        const nameKey = Object.keys(row).find((k) => /nama/i.test(k) && !HIDDEN_DEVICE_KEYS.test(k));
+        return Object.keys(row)
+          .filter((k) => k !== nameKey && !HIDDEN_DEVICE_KEYS.test(k) && row[k] !== null && row[k] !== '')
+          .slice(0, 4)
+          .map((k) => `${k.replace(/_/g, ' ')}: ${row[k]}`);
+      }
+
+      function renderDevicesDb() {
+        const container = el('deviceDbList');
+        const query = el('recordSearchInput').value.trim().toLowerCase();
+        el('deviceDbCount').textContent = `(${devicesDb.length})`;
+
+        const filtered = devicesDb.filter((row) =>
+          deviceDisplayName(row).toLowerCase().includes(query)
+        );
+
+        if (filtered.length === 0) {
+          container.innerHTML = `<p class="text-sm text-zinc-400 col-span-full">${
+            devicesDb.length === 0 ? 'Belum ada perangkat di database.' : 'Perangkat tidak ditemukan.'
+          }</p>`;
+          return;
+        }
+
+        container.innerHTML = filtered.map((row) => {
+          const name = deviceDisplayName(row);
+          const details = deviceDetailLines(row)
+            .map((line) => `<p class="text-[11px] text-zinc-500 truncate">${escapeHtml(line)}</p>`)
+            .join('');
+          return `
+            <button
+              type="button"
+              data-device-name="${escapeHtml(name)}"
+              class="text-left p-3.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-white hover:border-zinc-400 transition cursor-pointer min-w-0"
+            >
+              <p class="font-semibold text-sm text-zinc-900 truncate">${escapeHtml(name)}</p>
+              <div class="mt-1 space-y-0.5">${details}</div>
+              <p class="mt-2 text-[11px] font-medium text-zinc-700">Rekam daya &rarr;</p>
+            </button>`;
+        }).join('');
+      }
+
+      async function loadDevicesFromDb() {
+        const container = el('deviceDbList');
+        container.innerHTML = '<p class="text-sm text-zinc-400 col-span-full">Memuat perangkat...</p>';
+        try {
+          const res = await fetch(DEVICES_API_URL, { headers: { Accept: 'application/json' } });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const json = await res.json();
+          devicesDb = Array.isArray(json) ? json : (Array.isArray(json.data) ? json.data : []);
+          renderDevicesDb();
+        } catch (err) {
+          devicesDb = [];
+          el('deviceDbCount').textContent = '(0)';
+          container.innerHTML = `<p class="text-sm text-red-600 col-span-full">Gagal memuat perangkat: ${escapeHtml(err.message || err)}</p>`;
+        }
+      }
+
+      el('reloadDevicesBtn').addEventListener('click', loadDevicesFromDb);
+      el('deviceDbList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-device-name]');
+        if (!btn) return;
+        openStartRecordModal(btn.getAttribute('data-device-name'));
+      });
+
+      // ---------- RECORDS ----------
+      function loadRecords() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY_RECORDS);
+          const parsed = raw ? JSON.parse(raw) : [];
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      }
+
+      function saveRecords() {
+        localStorage.setItem(STORAGE_KEY_RECORDS, JSON.stringify(applianceRecords));
+      }
+
+      function mapDbRecord(row) {
+        return {
+          id: 'db-' + row.id,
+          dbId: row.id,
+          id_perangkat: row.id_perangkat,
+          deviceName: row.nama_alat,
+          recordedAt: row.waktu || row.created_at || new Date().toISOString(),
+          durationSec: Number(row.durasi ?? 60),
+          sampleCount: Number(row.sampel ?? 0),
+          minPower: Number(row.watt_min ?? 0),
+          maxPower: Number(row.watt_max ?? 0),
+          avgPower: Number(row.watt_rata ?? 0),
+          minCurrent: Number(row.arus_min ?? 0),
+          maxCurrent: Number(row.arus_max ?? 0),
+          avgVoltage: Number(row.tegangan ?? 0),
+          avgPf: Number(row.pf ?? 0),
+          powerSeries: []
+        };
+      }
+
+      async function loadRecordsFromDb() {
+        try {
+          const res = await fetch(RECORDS_API_URL, { headers: { Accept: 'application/json' } });
+          if (!res.ok) return;
+          const json = await res.json();
+          const rows = Array.isArray(json) ? json : (Array.isArray(json.data) ? json.data : []);
+          const dbRecords = rows.map(mapDbRecord);
+          const localOnly = applianceRecords.filter((r) => !r.dbId);
+          applianceRecords = [...localOnly, ...dbRecords];
+          saveRecords();
+          renderRecordsList();
+        } catch {
+          // fallback ke localStorage jika offline
+        }
+      }
+
+      function renderRecordsList() {
+        const container = el('recordsList');
+        const query = el('recordSearchInput').value.trim().toLowerCase();
+        el('recordCountBadge').textContent = `(${applianceRecords.length})`;
+        el('exportCsvBtn').disabled = applianceRecords.length === 0;
+
+        const filtered = applianceRecords.filter((r) =>
+          r.deviceName.toLowerCase().includes(query)
+        );
+
+        if (filtered.length === 0) {
+          container.innerHTML = `
+            <div class="p-10 text-center text-sm text-zinc-400">
+              ${applianceRecords.length === 0 ? 'Belum ada data rekaman.' : 'Alat tidak ditemukan.'}
+            </div>`;
+          return;
+        }
+
+        container.innerHTML = filtered.map((rec) => {
+          const dateLabel = new Date(rec.recordedAt).toLocaleString('id-ID', {
+            day: '2-digit',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit'
+          });
+          const sameWatt = Math.abs(rec.maxPower - rec.minPower) < 0.05;
+          const wattText = sameWatt
+            ? `${rec.minPower.toFixed(1)} W`
+            : `${rec.minPower.toFixed(1)} – ${rec.maxPower.toFixed(1)} W`;
+
+          return `
+            <div class="px-5 py-4 flex items-center gap-4">
+              <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,12rem)_9.5rem] items-center gap-2 sm:gap-3 min-w-0 flex-1">
+                <div class="min-w-0">
+                  <p class="font-semibold text-base text-zinc-900 truncate">${escapeHtml(rec.deviceName)}</p>
+                  <p class="text-[11px] text-zinc-400 mt-0.5">${dateLabel}</p>
+                </div>
+                <span class="w-full inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-zinc-900 text-volt font-meter text-base font-semibold tabular-nums whitespace-nowrap">
+                  ${wattText}
+                </span>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+                <button type="button" data-action="detail" data-id="${escapeHtml(rec.id)}" title="Detail" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 text-zinc-700 hover:bg-zinc-50 cursor-pointer">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                  <span class="hidden sm:inline">Detail</span>
+                </button>
+                <button type="button" data-action="edit" data-id="${escapeHtml(rec.id)}" title="Edit" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 text-zinc-700 hover:bg-zinc-50 cursor-pointer">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                  <span class="hidden sm:inline">Edit</span>
+                </button>
+                <button type="button" data-action="delete" data-id="${escapeHtml(rec.id)}" title="Hapus" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-zinc-200 text-red-600 hover:bg-red-50 cursor-pointer">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                  <span class="hidden sm:inline">Hapus</span>
+                </button>
+              </div>
+            </div>`;
+        }).join('');
+      }
+
+      function renderDetailModal(rec) {
+        if (!rec) return;
+        activeDetailId = rec.id;
+        el('detailTitle').textContent = rec.deviceName;
+        el('detailDate').textContent = new Date(rec.recordedAt).toLocaleString('id-ID');
+        el('detailWattRange').textContent = `${rec.minPower.toFixed(1)} – ${rec.maxPower.toFixed(1)} W`;
+        el('detailWattAvg').textContent = `${rec.avgPower.toFixed(1)} W`;
+        el('detailCurrent').textContent = `${rec.minCurrent.toFixed(2)} – ${rec.maxCurrent.toFixed(2)} A`;
+        el('detailVoltage').textContent = `${rec.avgVoltage.toFixed(1)} V`;
+        el('detailPf').textContent = rec.avgPf.toFixed(2);
+        el('detailDuration').textContent = `${rec.durationSec} detik (${rec.sampleCount} sampel)`;
+
+        const tariff = parseFloat(el('tariffInput').value) || 0;
+        const hourlyCost = (rec.avgPower / 1000) * tariff;
+        el('detailCost').textContent = `Rp ${hourlyCost.toLocaleString('id-ID', { maximumFractionDigits: 0 })}/jam`;
+
+        renderPowerSvg(
+          Array.isArray(rec.powerSeries) ? rec.powerSeries : [],
+          el('detailChartLine'),
+          el('detailChartArea'),
+          el('detailChartEmpty'),
+          120
+        );
+      }
+
+      el('recordsList').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const id = btn.getAttribute('data-id');
+        const action = btn.getAttribute('data-action');
+        const rec = applianceRecords.find((r) => r.id === id);
+        if (!rec) return;
+
+        if (action === 'detail') {
+          renderDetailModal(rec);
+          toggleModal(el('detailModal'), true);
+        } else if (action === 'edit') {
+          el('editRecordId').value = rec.id;
+          el('editDeviceNameInput').value = rec.deviceName;
+          toggleModal(el('editModal'), true);
+          el('editDeviceNameInput').focus();
+        } else if (action === 'delete') {
+          if (!confirm(`Hapus record "${rec.deviceName}"?`)) return;
+          if (rec.dbId) {
+            fetch(`${RECORDS_API_URL}/${rec.dbId}`, {
+              method: 'DELETE',
+              headers: { Accept: 'application/json' }
+            }).catch(() => {});
+          }
+          applianceRecords = applianceRecords.filter((r) => r.id !== id);
+          saveRecords();
+          renderRecordsList();
+        }
+      });
+
+      el('closeEditModalBtn').addEventListener('click', () => toggleModal(el('editModal'), false));
+      el('editModal').addEventListener('click', (e) => {
+        if (e.target === el('editModal')) toggleModal(el('editModal'), false);
+      });
+      el('editRecordForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const id = el('editRecordId').value;
+        const newName = el('editDeviceNameInput').value.trim();
+        if (!newName) return;
+        const rec = applianceRecords.find((r) => r.id === id);
+        if (rec) {
+          rec.deviceName = newName;
+          saveRecords();
+          renderRecordsList();
+        }
+        toggleModal(el('editModal'), false);
+      });
+
+      el('closeDetailModalBtn').addEventListener('click', () => toggleModal(el('detailModal'), false));
+      el('detailModal').addEventListener('click', (e) => {
+        if (e.target === el('detailModal')) toggleModal(el('detailModal'), false);
+      });
+
+      const savedTariff = localStorage.getItem(STORAGE_KEY_TARIFF);
+      if (savedTariff) el('tariffInput').value = savedTariff;
+      el('tariffInput').addEventListener('input', () => {
+        localStorage.setItem(STORAGE_KEY_TARIFF, el('tariffInput').value);
+        if (activeDetailId) {
+          const rec = applianceRecords.find((r) => r.id === activeDetailId);
+          if (rec) renderDetailModal(rec);
+        }
+      });
+
+      el('recordSearchInput').addEventListener('input', () => {
+        renderRecordsList();
+        renderDevicesDb();
+      });
+
+      el('exportCsvBtn').addEventListener('click', () => {
+        if (applianceRecords.length === 0) return;
+        const header = 'Waktu,Nama Alat,Watt Min,Watt Max,Watt Rata-rata,Arus Min,Arus Max,Tegangan,PF,Durasi (detik),Sampel';
+        const rows = applianceRecords.map((r) => [
+          new Date(r.recordedAt).toISOString(),
+          `"${String(r.deviceName).replace(/"/g, '""')}"`,
+          r.minPower.toFixed(1),
+          r.maxPower.toFixed(1),
+          r.avgPower.toFixed(1),
+          r.minCurrent.toFixed(2),
+          r.maxCurrent.toFixed(2),
+          r.avgVoltage.toFixed(1),
+          r.avgPf.toFixed(2),
+          r.durationSec,
+          r.sampleCount
+        ].join(','));
+        const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `record-kwh-${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      // ---------- CHART & LIVE METRICS ----------
+      function renderPowerSvg(series, lineEl, areaEl, emptyEl, height) {
+        if (!series || series.length === 0) {
+          lineEl.setAttribute('points', '');
+          areaEl.setAttribute('points', '');
+          emptyEl.classList.remove('hidden');
+          return null;
+        }
+
+        emptyEl.classList.add('hidden');
+        const minVal = Math.min(...series);
+        const maxVal = Math.max(...series);
+        const width = 600;
+        const padTop = 10;
+        const padBottom = 10;
+        const usableH = height - padTop - padBottom;
+        const span = maxVal - minVal || 1;
+
+        const coords = series.map((val, idx) => {
+          const x = series.length === 1
+            ? width / 2
+            : (idx / (series.length - 1)) * width;
+          const y = padTop + usableH - ((val - minVal) / span) * usableH;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        });
+
+        lineEl.setAttribute('points', coords.join(' '));
+        if (series.length > 1) {
+          areaEl.setAttribute('points', `0,${height} ${coords.join(' ')} ${width},${height}`);
+        } else {
+          areaEl.setAttribute('points', '');
+        }
+        return { minVal, maxVal };
+      }
+
+      function renderChart() {
+        const stats = renderPowerSvg(
+          sessionPowerHistory,
+          el('chartLine'),
+          el('chartArea'),
+          el('chartEmpty'),
+          160
+        );
+        if (!stats) {
+          el('chartMin').textContent = '--';
+          el('chartMax').textContent = '--';
+          return;
+        }
+        el('chartMin').textContent = stats.minVal.toFixed(1);
+        el('chartMax').textContent = stats.maxVal.toFixed(1);
+      }
+
+      function resetTelemetryToNull() {
+        el('valPower').textContent = '--';
+        el('valVoltage').textContent = '--';
+        el('valCurrent').textContent = '--';
+        el('valEnergy').textContent = '--';
+        el('valFrequency').textContent = '--';
+        el('valPf').textContent = '--';
+        sessionPowerHistory = [];
+        renderChart();
+      }
+
+      function displayRecordingMetrics(data) {
+        el('valPower').textContent = numOrDash(data.power, 1);
+        el('valVoltage').textContent = numOrDash(data.voltage, 1);
+        el('valCurrent').textContent = numOrDash(data.current, 2);
+        el('valEnergy').textContent = numOrDash(data.energy, 3);
+        el('valFrequency').textContent = numOrDash(data.frequency, 1);
+        el('valPf').textContent = numOrDash(data.pf, 2);
+
+        if (isDevicePlugged(data)) {
+          sessionPowerHistory.push(data.power);
+          if (sessionPowerHistory.length > MAX_CHART_POINTS) {
+            sessionPowerHistory.shift();
+          }
+          renderChart();
+        }
+      }
+
+      // ---------- DETECTION & 1-MINUTE RECORDING ----------
+      function isDevicePlugged(data) {
+        if (!data || !data.pzem) return false;
+        if (typeof data.power !== 'number' || Number.isNaN(data.power)) return false;
+        return data.power >= sessionThreshold;
+      }
+
+      function updateSessionCards() {
+        el('idleCard').classList.toggle('hidden', sessionState !== 'IDLE');
+        el('waitingPlugCard').classList.toggle('hidden', sessionState !== 'WAITING_PLUG');
+        el('recordingCard').classList.toggle('hidden', sessionState !== 'RECORDING');
+
+        if (sessionState === 'WAITING_PLUG') {
+          el('waitDeviceName').textContent = sessionDeviceName;
+          el('waitThreshold').textContent = sessionThreshold;
+        } else if (sessionState === 'RECORDING') {
+          const elapsed = Date.now() - sessionStartTime;
+          const remaining = Math.max(0, RECORD_DURATION_MS - elapsed);
+          const pct = Math.min(100, (elapsed / RECORD_DURATION_MS) * 100);
+
+          el('recDeviceName').textContent = sessionDeviceName;
+          el('countdownText').textContent = formatCountdown(remaining);
+          el('recordProgressBar').style.width = `${pct.toFixed(1)}%`;
+          el('recSampleCount').textContent = String(sessionSamples.length);
+          el('finishEarlyBtn').classList.toggle('hidden', sessionSamples.length === 0);
+
+          if (sessionSamples.length > 0) {
+            const powers = sessionSamples.map((s) => s.power);
+            el('recRangePreview').textContent = `${Math.min(...powers).toFixed(1)} – ${Math.max(...powers).toFixed(1)} W`;
+          } else {
+            el('recRangePreview').textContent = '-- W';
+          }
+        }
+      }
+
+      function stopSessionTimer() {
+        if (sessionTimerId) {
+          clearInterval(sessionTimerId);
+          sessionTimerId = null;
+        }
+      }
+
+      function beginRecording(initialRawData) {
+        requireUnplugFirst = false;
+        el('alreadyPluggedAction').classList.add('hidden');
+        hideCompletedCard();
+        sessionState = 'RECORDING';
+        sessionStartTime = Date.now();
+        sessionSamples = [];
+        sessionPowerHistory = [];
+        sessionWasPlugged = false;
+
+        if (initialRawData) {
+          processRecordingData(initialRawData);
+        }
+
+        updateSessionCards();
+
+        stopSessionTimer();
+        sessionTimerId = setInterval(() => {
+          if (sessionState !== 'RECORDING') {
+            stopSessionTimer();
+            return;
+          }
+          if (Date.now() - sessionStartTime >= RECORD_DURATION_MS) {
+            finalizeRecording(false);
+          } else {
+            updateSessionCards();
+          }
+        }, 200);
+      }
+
+      function processRecordingData(data) {
+        const plugged = isDevicePlugged(data);
+
+        if (!plugged && sessionWasPlugged && sessionSamples.length > 1) {
+          sessionSamples.pop();
+          sessionPowerHistory.pop();
+        }
+        sessionWasPlugged = plugged;
+
+        if (plugged) {
+          sessionSamples.push(extractSample(data));
+        }
+        displayRecordingMetrics(data);
+        if (!plugged) renderChart();
+      }
+
+      function finalizeRecording(early) {
+        stopSessionTimer();
+        if (sessionSamples.length === 0) {
+          cancelSession();
+          showAlert('Tidak ada data tersimpan karena alat tidak terdeteksi tercolok.', 'warning');
+          return;
+        }
+
+        const avg = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+        const powers = sessionSamples.map((s) => s.power);
+        const currents = sessionSamples.map((s) => s.current);
+        const voltages = sessionSamples.map((s) => s.voltage);
+        const pfs = sessionSamples.map((s) => s.pf);
+
+        const rec = {
+          id: 'rec-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
+          deviceName: sessionDeviceName,
+          recordedAt: new Date().toISOString(),
+          durationSec: early ? Math.max(1, Math.round((Date.now() - sessionStartTime) / 1000)) : 60,
+          sampleCount: sessionSamples.length,
+          minPower: Math.min(...powers),
+          maxPower: Math.max(...powers),
+          avgPower: avg(powers),
+          minCurrent: Math.min(...currents),
+          maxCurrent: Math.max(...currents),
+          avgVoltage: avg(voltages),
+          avgPf: avg(pfs),
+          powerSeries: powers
+        };
+
+        applianceRecords.unshift(rec);
+        saveRecords();
+        renderRecordsList();
+
+        // Simpan ke backend Laravel (tb_record_kwh)
+        const matchedDevice = devicesDb.find(
+          (d) => deviceDisplayName(d).toLowerCase() === rec.deviceName.toLowerCase()
+        );
+        fetch(RECORDS_API_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: JSON.stringify({
+            id_perangkat: matchedDevice ? matchedDevice.id : null,
+            nama_alat: rec.deviceName,
+            watt_min: Number(rec.minPower.toFixed(2)),
+            watt_max: Number(rec.maxPower.toFixed(2)),
+            watt_rata: Number(rec.avgPower.toFixed(2)),
+            arus_min: Number(rec.minCurrent.toFixed(3)),
+            arus_max: Number(rec.maxCurrent.toFixed(3)),
+            tegangan: Number(rec.avgVoltage.toFixed(1)),
+            pf: Number(rec.avgPf.toFixed(2)),
+            durasi: rec.durationSec,
+            sampel: rec.sampleCount,
+            waktu: new Date().toISOString().slice(0, 19).replace('T', ' ')
+          })
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((saved) => {
+            if (saved && saved.id) {
+              rec.dbId = saved.id;
+              saveRecords();
+            }
+          })
+          .catch(() => {});
+
+        showCompletedCard(rec.deviceName, `${rec.minPower.toFixed(1)} – ${rec.maxPower.toFixed(1)} W`);
+
+        sessionState = 'IDLE';
+        sessionSamples = [];
+        resetTelemetryToNull();
+        updateSessionCards();
+      }
+
+      function cancelSession() {
+        stopSessionTimer();
+        sessionState = 'IDLE';
+        requireUnplugFirst = false;
+        sessionSamples = [];
+        el('alreadyPluggedAction').classList.add('hidden');
+        resetTelemetryToNull();
+        updateSessionCards();
+      }
+
+      function extractSample(data) {
+        return {
+          power: typeof data.power === 'number' && !Number.isNaN(data.power) ? data.power : 0,
+          current: typeof data.current === 'number' && !Number.isNaN(data.current) ? data.current : 0,
+          voltage: typeof data.voltage === 'number' && !Number.isNaN(data.voltage) ? data.voltage : 0,
+          pf: typeof data.pf === 'number' && !Number.isNaN(data.pf) ? data.pf : 0
+        };
+      }
+
+      // ---------- START RECORD MODAL ----------
+      function openStartRecordModal(prefillName) {
+        if (sessionState !== 'IDLE') {
+          showAlert('Selesaikan atau batalkan rekaman yang sedang berjalan dulu.', 'warning');
+          return;
+        }
+        el('deviceNameInput').value = prefillName || '';
+        toggleModal(el('startRecordModal'), true);
+        el('deviceNameInput').focus();
+      }
+
+      el('openStartRecordModalBtn').addEventListener('click', () => openStartRecordModal(''));
+      el('closeStartModalBtn').addEventListener('click', () => toggleModal(el('startRecordModal'), false));
+      el('startRecordModal').addEventListener('click', (e) => {
+        if (e.target === el('startRecordModal')) toggleModal(el('startRecordModal'), false);
+      });
+
+      el('startRecordForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = el('deviceNameInput').value.trim();
+        if (!name) return;
+
+        if (!client || !client.connected) {
+          toggleModal(el('startRecordModal'), false);
+          showAlert('Hubungkan MQTT terlebih dahulu.', 'warning');
+          return;
+        }
+
+        hideAlert();
+        hideCompletedCard();
+        sessionDeviceName = name;
+        sessionThreshold = parseFloat(el('thresholdInput').value) || 2.0;
+        sessionSamples = [];
+        sessionState = 'WAITING_PLUG';
+
+        toggleModal(el('startRecordModal'), false);
+        switchTab('home');
+
+        if (latestData && isDevicePlugged(latestData)) {
+          requireUnplugFirst = true;
+          el('alreadyPluggedWatt').textContent = `${latestData.power.toFixed(1)} W`;
+          el('alreadyPluggedAction').classList.remove('hidden');
+        } else {
+          requireUnplugFirst = false;
+          el('alreadyPluggedAction').classList.add('hidden');
+        }
+
+        resetTelemetryToNull();
+        updateSessionCards();
+      });
+
+      el('forceStartBtn').addEventListener('click', () => {
+        if (sessionState !== 'WAITING_PLUG') return;
+        beginRecording(latestData);
+      });
+      el('cancelWaitingBtn').addEventListener('click', cancelSession);
+      el('cancelRecordBtn').addEventListener('click', cancelSession);
+      el('finishEarlyBtn').addEventListener('click', () => finalizeRecording(true));
+
+      // ---------- TELEMETRY HANDLER ----------
+      function handleIncomingTelemetry(data) {
+        latestData = data;
+
+        if (typeof data.relay === 'boolean') {
+          el('toggleRelayBtn').textContent = data.relay ? 'Relay: ON' : 'Relay: OFF';
+        }
+
+        if (sessionState === 'WAITING_PLUG') {
+          if (isDevicePlugged(data)) {
+            if (requireUnplugFirst) {
+              el('alreadyPluggedWatt').textContent = `${data.power.toFixed(1)} W`;
+            } else {
+              beginRecording(data);
+            }
+          } else {
+            requireUnplugFirst = false;
+            el('alreadyPluggedAction').classList.add('hidden');
+          }
+          return;
+        }
+
+        if (sessionState === 'RECORDING') {
+          processRecordingData(data);
+          updateSessionCards();
+        }
+      }
+
+      // ---------- MQTT CONNECTION ----------
+      function setDeviceStatusLabel(text) {
+        el('deviceStatusText').textContent = text;
+        el('mobileDeviceStatus').textContent = text;
+      }
+
+      function disconnectMqtt() {
+        if (client) {
+          client.end(true);
+          client = null;
+        }
+        setMqttStatus('Disconnected', 'red');
+        setDeviceStatusLabel('Alat: --');
+      }
+
+      el('disconnectBtn').addEventListener('click', () => {
+        disconnectMqtt();
+        toggleModal(el('mqttModal'), false);
+      });
+
+      function connectMqtt(cfg) {
+        if (typeof window.mqtt === 'undefined') {
+          showAlert('Library MQTT.js gagal dimuat.');
+          return;
+        }
+
+        disconnectMqtt();
+        hideAlert();
+
+        currentConfig = { ...cfg };
+        const baseTopic = (cfg.topic || 'kwh').replace(/\/+$/, '');
+        const statusTopic = `${baseTopic}/status`;
+
+        let pathPart = (cfg.path || '').trim();
+        if (pathPart && !pathPart.startsWith('/')) pathPart = '/' + pathPart;
+
+        const brokerUrl = `${cfg.protocol}://${cfg.host}:${cfg.port}${pathPart}`;
+        const clientId = 'kwh-web-' + Math.random().toString(16).slice(2, 10);
+
+        setMqttStatus('Connecting...', 'amber');
+
+        client = window.mqtt.connect(brokerUrl, {
+          clientId,
+          username: cfg.username,
+          password: cfg.password,
+          clean: true,
+          connectTimeout: 8000,
+          reconnectPeriod: 4000
+        });
+
+        client.on('connect', () => {
+          hideAlert();
+          setMqttStatus('Connected', 'green');
+          client.subscribe([baseTopic, statusTopic]);
+        });
+
+        client.on('reconnect', () => setMqttStatus('Reconnecting...', 'amber'));
+        client.on('close', () => {
+          if (client) setMqttStatus('Disconnected', 'red');
+        });
+        client.on('error', (err) => {
+          setMqttStatus('Error', 'red');
+          showAlert(`Koneksi MQTT gagal: ${err.message || err}`);
+        });
+
+        client.on('message', (topic, message) => {
+          const text = message.toString();
+          if (topic === statusTopic) {
+            const online = text.trim().toLowerCase() === 'online';
+            setDeviceStatusLabel(online ? 'Alat: Online' : 'Alat: Offline');
+            return;
+          }
+          if (topic === baseTopic) {
+            try {
+              handleIncomingTelemetry(JSON.parse(text));
+            } catch {
+              // ignore non-JSON payload
+            }
+          }
+        });
+      }
+
+      el('toggleRelayBtn').addEventListener('click', () => {
+        if (!client || !client.connected) return;
+        const baseTopic = (currentConfig.topic || 'kwh').replace(/\/+$/, '');
+        const nextCmd = latestData && latestData.relay ? 'RELAY_OFF' : 'RELAY_ON';
+        client.publish(`${baseTopic}/cmd`, nextCmd);
+      });
+
+      el('resetEnergyBtn').addEventListener('click', () => {
+        if (!client || !client.connected) return;
+        if (!confirm('Reset counter kWh pada PZEM menjadi 0?')) return;
+        const baseTopic = (currentConfig.topic || 'kwh').replace(/\/+$/, '');
+        client.publish(`${baseTopic}/cmd`, 'RESET_ENERGY');
+      });
+
+      el('mqttConfigForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const cfg = {
+          protocol: el('cfgProtocol').value,
+          host: el('cfgHost').value.trim(),
+          port: el('cfgPort').value.trim(),
+          path: el('cfgPath').value.trim(),
+          topic: el('cfgTopic').value.trim() || 'kwh',
+          username: el('cfgUser').value.trim(),
+          password: el('cfgPass').value
+        };
+
+        if (el('rememberCred').checked) {
+          localStorage.setItem(STORAGE_KEY_AUTH, JSON.stringify(cfg));
+          el('forgetCredBtn').classList.remove('hidden');
+        } else {
+          localStorage.removeItem(STORAGE_KEY_AUTH);
+          el('forgetCredBtn').classList.add('hidden');
+        }
+
+        toggleModal(el('mqttModal'), false);
+        connectMqtt(cfg);
+      });
+
+      // ---------- INIT ----------
+      applianceRecords = loadRecords();
+      renderRecordsList();
+      resetTelemetryToNull();
+      updateSessionCards();
+      loadDevicesFromDb();
+      loadRecordsFromDb();
+
+      const savedAuth = loadSavedCredentials();
+      if (savedAuth) {
+        fillFormFromConfig(savedAuth, true);
+        connectMqtt(savedAuth);
+      } else {
+        fillFormFromConfig(currentConfig, false);
+        toggleModal(el('mqttModal'), true);
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -10,7 +10,7 @@ class LokasiController extends Controller
 {
     public function index(): JsonResponse
     {
-        $lokasi = Lokasi::with(['ruang', 'meteran'])->get();
+        $lokasi = Lokasi::with(['ruang.perangkat', 'meteran'])->get();
 
         return response()->json($lokasi);
     }
@@ -30,7 +30,7 @@ class LokasiController extends Controller
 
     public function show(Lokasi $lokasi): JsonResponse
     {
-        $lokasi->load(['ruang', 'meteran']);
+        $lokasi->load(['ruang.perangkat', 'meteran']);
 
         return response()->json($lokasi);
     }

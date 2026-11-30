@@ -19,10 +19,12 @@ return Application::configure(basePath: dirname(__DIR__))
         'admin' => \App\Http\Middleware\EnsureAdmin::class,
     ]);
         $middleware->preventRequestForgery(except: [
+            'public/*',
             'lokasi*',
             'ruang*',
             'perangkat*',
             'meteran*',
+            'record-kwh*',
             'register',
             'login',
             'profile*',
